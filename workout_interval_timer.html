@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="th" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Workout Interval Timer - นาฬิกาจับเวลาออกกำลังกาย</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Prompt for clean Thai/English typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Prompt', 'Inter', 'sans-serif'],
+                        mono: ['Inter', 'monospace'],
+                    },
+                    colors: {
+                        brand: {
+                            500: '#10b981', // Emerald
+                            600: '#059669',
+                            glow: 'rgba(16, 185, 129, 0.35)'
+                        },
+                        alert: {
+                            500: '#f59e0b', // Amber/Orange for alert flash
+                            600: '#ea580c',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #09090b; /* Zinc 950 */
+            color: #f4f4f5;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* Tabular numbers prevent layout jumping during countdown */
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* Smooth flash animation when 2-second alert triggers */
+        @keyframes screenAlertFlash {
+            0% { background-color: #09090b; box-shadow: inset 0 0 0 0 rgba(245, 158, 11, 0); }
+            15% { background-color: #291802; box-shadow: inset 0 0 120px 20px rgba(245, 158, 11, 0.45); }
+            50% { background-color: #09090b; box-shadow: inset 0 0 60px 10px rgba(245, 158, 11, 0.2); }
+            75% { background-color: #291802; box-shadow: inset 0 0 120px 20px rgba(245, 158, 11, 0.45); }
+            100% { background-color: #09090b; box-shadow: inset 0 0 0 0 rgba(245, 158, 11, 0); }
+        }
+
+        .is-alerting {
+            animation: screenAlertFlash 2s ease-in-out;
+        }
+
+        /* Custom sleek range slider */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            height: 6px;
+            border-radius: 9999px;
+            background: #27272a;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 18px;
+            width: 18px;
+            border-radius: 50%;
+            background: #10b981;
+            margin-top: -6px;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(16, 185, 129, 0.5);
+            transition: transform 0.15s ease;
+        }
+        input[type=range]::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+        }
+
+        /* SVG Circular Progress Ring */
+        .progress-ring__circle {
+            transition: stroke-dashoffset 0.1s linear, stroke 0.3s ease;
+            transform: rotate(-90deg);
+            transform-origin: 50% 50%;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between transition-colors duration-300" id="app-body">
+
+    <!-- Top Header & Status Bar -->
+    <header class="w-full max-w-4xl mx-auto px-4 pt-5 pb-2 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+                </svg>
+            </div>
+            <div>
+                <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white leading-tight">Workout Interval</h1>
+                <p class="text-xs text-zinc-400">วิ่งสลับพักอัตโนมัติ แจ้งเตือน 2 วินาทีทุกครั้งที่เปลี่ยนช่วง</p>
+            </div>
+        </div>
+
+        <!-- Wake Lock Indicator -->
+        <div id="wake-lock-badge" class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 transition-colors">
+            <span id="wake-lock-dot" class="w-2 h-2 rounded-full bg-zinc-600"></span>
+            <span id="wake-lock-text">หน้าจอปกติ</span>
+        </div>
+    </header>
+
+    <!-- Main Timer Display Area -->
+    <main class="flex-1 w-full max-w-3xl mx-auto px-4 flex flex-col items-center justify-center py-4">
+        
+        <!-- Round Counter Card -->
+        <div class="mb-6 flex items-center gap-3 px-6 py-2.5 rounded-2xl bg-zinc-900/90 border border-zinc-800/80 shadow-lg">
+            <span class="text-sm sm:text-base font-medium text-zinc-400">วิ่งครบแล้ว</span>
+            <span id="round-counter" class="text-2xl sm:text-3xl font-extrabold text-emerald-400 tabular-nums font-mono">0</span>
+            <span class="text-xs sm:text-sm text-zinc-500">ครั้ง</span>
+            <button id="btn-reset-count" type="button" class="ml-1 h-10 px-3 rounded-xl bg-zinc-950 hover:bg-zinc-800 active:scale-95 border border-zinc-800 text-xs sm:text-sm font-medium text-zinc-300 transition cursor-pointer" title="รีเซ็ตจำนวนครั้ง">รีเซ็ตครั้ง</button>
+        </div>
+
+        <!-- Big Circular Timer & Digits -->
+        <div class="relative flex items-center justify-center w-[280px] h-[280px] sm:w-[360px] sm:h-[360px] md:w-[400px] md:h-[400px] mb-6">
+            <!-- SVG Progress Ring -->
+            <svg class="absolute inset-0 w-full h-full" viewBox="0 0 300 300">
+                <circle
+                    class="stroke-zinc-800/80"
+                    stroke-width="10"
+                    fill="transparent"
+                    r="138"
+                    cx="150"
+                    cy="150"
+                />
+                <circle
+                    id="progress-ring"
+                    class="progress-ring__circle stroke-emerald-500"
+                    stroke-width="10"
+                    stroke-linecap="round"
+                    fill="transparent"
+                    r="138"
+                    cx="150"
+                    cy="150"
+                />
+            </svg>
+
+            <!-- Inner Display -->
+            <div class="relative z-10 flex flex-col items-center justify-center text-center">
+                <span id="status-badge" class="mb-2 px-3 py-1 rounded-full text-base font-semibold border bg-zinc-800/80 text-zinc-300 border-zinc-700/50">
+                    พร้อมเริ่ม
+                </span>
+                
+                <!-- Giant Countdown Number -->
+                <div id="time-display" class="text-8xl sm:text-[9rem] md:text-[10rem] font-black font-mono tracking-tighter leading-none text-white tabular-nums transition-colors duration-200">
+                    60
+                </div>
+                
+                <div class="mt-2 text-sm sm:text-base font-medium text-zinc-400">
+                    วินาที
+                </div>
+            </div>
+        </div>
+
+        <!-- Linear Progress Bar (Easy to see from afar) -->
+        <div class="w-full max-w-md h-3 bg-zinc-900 rounded-full overflow-hidden border border-zinc-800 mb-8 p-0.5">
+            <div id="linear-progress" class="h-full bg-emerald-500 rounded-full transition-all duration-100 ease-linear shadow-[0_0_12px_rgba(16,185,129,0.6)]" style="width: 100%;"></div>
+        </div>
+
+        <!-- Primary Controls (Start / Pause / Reset) -->
+        <div class="flex items-center justify-center gap-4 w-full max-w-md mb-8">
+            <button id="btn-start-pause" class="flex-1 flex items-center justify-center gap-2.5 h-16 sm:h-[72px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 font-bold text-xl sm:text-2xl shadow-[0_0_25px_rgba(16,185,129,0.3)] transition-all cursor-pointer">
+                <svg id="icon-play" xmlns="http://www.w3.org/2000/svg" class="w-7 h-7 fill-current" viewBox="0 0 24 24">
+                    <path d="M8 5v14l11-7z"/>
+                </svg>
+                <svg id="icon-pause" xmlns="http://www.w3.org/2000/svg" class="w-7 h-7 fill-current hidden" viewBox="0 0 24 24">
+                    <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>
+                </svg>
+                <span id="text-start-pause">เริ่ม</span>
+            </button>
+
+            <button id="btn-reset" class="w-16 sm:w-20 h-16 sm:h-[72px] flex items-center justify-center rounded-2xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-zinc-300 border border-zinc-700/80 transition-all cursor-pointer" title="รีเซ็ตเวลา" aria-label="รีเซ็ตเวลา">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>
+                </svg>
+            </button>
+        </div>
+
+        <!-- Settings & Audio Controls Panel -->
+        <div class="w-full max-w-md bg-zinc-900/70 backdrop-blur-md border border-zinc-800/80 rounded-3xl p-5 flex flex-col gap-5">
+            
+            <!-- Run / Rest Duration Adjusters -->
+            <div class="flex items-center justify-between">
+                <div>
+                    <h2 class="text-sm font-semibold text-zinc-200">เวลาวิ่ง (วินาที)</h2>
+                    <p class="text-xs text-zinc-500">ค่าเริ่มต้น 60 วินาที</p>
+                </div>
+                <div class="flex items-center gap-2 bg-zinc-950 p-1.5 rounded-xl border border-zinc-800">
+                    <button id="btn-run-minus" aria-label="ลดเวลาวิ่ง (วินาที)" class="w-9 h-9 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 flex items-center justify-center font-bold text-lg active:scale-95 transition">-</button>
+                    <input id="input-run" aria-label="เวลาวิ่ง (วินาที)" type="number" min="5" max="3600" value="60" class="w-14 text-center bg-transparent text-white font-mono font-bold text-lg focus:outline-none tabular-nums">
+                    <button id="btn-run-plus" aria-label="เพิ่มเวลาวิ่ง (วินาที)" class="w-9 h-9 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 flex items-center justify-center font-bold text-lg active:scale-95 transition">+</button>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between">
+                <div>
+                    <h2 class="text-sm font-semibold text-zinc-200">เวลาพัก (วินาที)</h2>
+                    <p class="text-xs text-zinc-500">ค่าเริ่มต้น 30 วินาที, ใส่ 0 = ไม่พัก</p>
+                </div>
+                <div class="flex items-center gap-2 bg-zinc-950 p-1.5 rounded-xl border border-zinc-800">
+                    <button id="btn-rest-minus" aria-label="ลดเวลาพัก (วินาที)" class="w-9 h-9 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 flex items-center justify-center font-bold text-lg active:scale-95 transition">-</button>
+                    <input id="input-rest" aria-label="เวลาพัก (วินาที)" type="number" min="0" max="3600" value="30" class="w-14 text-center bg-transparent text-white font-mono font-bold text-lg focus:outline-none tabular-nums">
+                    <button id="btn-rest-plus" aria-label="เพิ่มเวลาพัก (วินาที)" class="w-9 h-9 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 flex items-center justify-center font-bold text-lg active:scale-95 transition">+</button>
+                </div>
+            </div>
+
+            <div class="h-px bg-zinc-800/80 w-full"></div>
+
+            <!-- Volume & Mute + Test Sound -->
+            <div class="flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2 flex-1">
+                        <button id="btn-mute" class="w-10 h-10 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-center text-emerald-400 hover:bg-zinc-800 transition shrink-0" title="เปิด/ปิดเสียง">
+                            <svg id="icon-vol-on" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                            </svg>
+                            <svg id="icon-vol-off" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 hidden text-red-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>
+                            </svg>
+                        </button>
+                        <div class="flex-1 flex flex-col">
+                            <div class="flex justify-between text-xs mb-1">
+                                <span class="text-zinc-400">ระดับเสียงแจ้งเตือน</span>
+                                <span id="volume-label" class="text-zinc-300 font-mono">80%</span>
+                            </div>
+                            <input id="volume-slider" type="range" min="0" max="100" value="80" class="w-full">
+                        </div>
+                    </div>
+
+                    <!-- Test 2-second Sound Button -->
+                    <button id="btn-test-sound" class="px-3.5 h-10 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-400 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition active:scale-95 shrink-0 cursor-pointer">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                        </svg>
+                        ทดสอบ 2 วิ
+                    </button>
+                </div>
+            </div>
+
+            <div class="h-px bg-zinc-800/80 w-full"></div>
+
+            <!-- Background Mode (Media Session) Toggle & Status -->
+            <div class="flex flex-col gap-2">
+                <div class="flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5">
+                        <span id="bg-mode-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)] shrink-0"></span>
+                        <div>
+                            <div class="text-sm font-semibold text-zinc-200 leading-snug">
+                                โหมดพื้นหลัง (Media Session)
+                            </div>
+                            <div id="bg-mode-status" class="text-xs text-emerald-400">
+                                พร้อมทำงาน (เล่นเสียงเงียบเลี้ยงเซสชัน)
+                            </div>
+                        </div>
+                    </div>
+                    <button id="btn-bg-mode" type="button" class="relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-emerald-500 transition-colors duration-200 ease-in-out focus:outline-none" role="switch" aria-checked="true" aria-label="เปิด/ปิดโหมดพื้นหลัง">
+                        <span id="bg-mode-knob" class="pointer-events-none inline-block h-6 w-6 transform rounded-full bg-zinc-950 shadow transition duration-200 ease-in-out translate-x-5"></span>
+                    </button>
+                </div>
+                <p class="text-[11px] leading-relaxed text-zinc-500">
+                    หมายเหตุ: ระบบจะเล่นเสียงเงียบวนซ้ำเพื่อช่วยให้เบราว์เซอร์ไม่ตัดการทำงานเมื่อล็อกหน้าจอหรือสลับแอป และสามารถกด <strong class="text-zinc-400">เล่น/หยุด</strong> จากหน้าจอล็อกได้ (หากสลับไปเล่น YouTube บางเครื่องอาจแย่งสิทธิ์เสียง แนะนำให้เปิดแบบแบ่งหน้าจอร่วมด้วย)
+                </p>
+            </div>
+        </div>
+    </main>
+
+    <!-- Hidden looping silent audio element to keep mobile audio session alive -->
+    <audio id="bg-silent-audio" loop playsinline preload="auto"></audio>
+
+    <!-- Footer Note -->
+    <footer class="w-full text-center py-4 px-4 text-xs text-zinc-600">
+        ใช้ Web Audio API สร้างเสียงบี๊บคมชัดนาน 2 วินาทีพอดี และรองรับ Screen Wake Lock + Media Session
+    </footer>
+
+    <!-- Application Logic -->
+    <script>
+        (function () {
+            // --- DOM Elements ---
+            const appBody = document.getElementById('app-body');
+            const timeDisplay = document.getElementById('time-display');
+            const roundCounterEl = document.getElementById('round-counter');
+            const statusBadge = document.getElementById('status-badge');
+            const linearProgress = document.getElementById('linear-progress');
+            const progressRing = document.getElementById('progress-ring');
+            
+            const btnStartPause = document.getElementById('btn-start-pause');
+            const iconPlay = document.getElementById('icon-play');
+            const iconPause = document.getElementById('icon-pause');
+            const textStartPause = document.getElementById('text-start-pause');
+            const btnReset = document.getElementById('btn-reset');
+            const btnResetCount = document.getElementById('btn-reset-count');
+            
+            const inputRun = document.getElementById('input-run');
+            const btnRunMinus = document.getElementById('btn-run-minus');
+            const btnRunPlus = document.getElementById('btn-run-plus');
+            const inputRest = document.getElementById('input-rest');
+            const btnRestMinus = document.getElementById('btn-rest-minus');
+            const btnRestPlus = document.getElementById('btn-rest-plus');
+
+            const btnMute = document.getElementById('btn-mute');
+            const iconVolOn = document.getElementById('icon-vol-on');
+            const iconVolOff = document.getElementById('icon-vol-off');
+            const volumeSlider = document.getElementById('volume-slider');
+            const volumeLabel = document.getElementById('volume-label');
+            const btnTestSound = document.getElementById('btn-test-sound');
+            
+            const wakeLockBadge = document.getElementById('wake-lock-badge');
+            const wakeLockDot = document.getElementById('wake-lock-dot');
+            const wakeLockText = document.getElementById('wake-lock-text');
+
+            const bgSilentAudio = document.getElementById('bg-silent-audio');
+            const btnBgMode = document.getElementById('btn-bg-mode');
+            const bgModeKnob = document.getElementById('bg-mode-knob');
+            const bgModeDot = document.getElementById('bg-mode-dot');
+            const bgModeStatus = document.getElementById('bg-mode-status');
+
+            // --- SVG Ring Setup ---
+            const ringRadius = progressRing.r.baseVal.value;
+            const ringCircumference = ringRadius * 2 * Math.PI;
+            progressRing.style.strokeDasharray = `${ringCircumference} ${ringCircumference}`;
+            progressRing.style.strokeDashoffset = 0;
+
+            // --- Timer State ---
+            const durations = { run: 60, rest: 30 }; // seconds; rest 0 = no rest phase
+            let phase = 'run';                       // 'run' | 'rest'
+            let phaseTotalMs = durations.run * 1000; // length of the phase in progress
+            let remainingMs = phaseTotalMs;
+            let lastWallTime = null;
+            let bgCheckIntervalId = null;
+            let rafId = null;
+            let isRunning = false;
+            let completedRounds = 0; // finished run phases
+            let isAlerting = false;
+            let lastMediaUpdateSec = -1;
+
+            // --- Audio & Background State ---
+            let audioCtx = null;
+            let isMuted = false;
+            let volume = 0.8;
+            let alertTimeoutId = null;
+            let bgModeEnabled = true;
+
+            // --- Phase Appearance ---
+            const PHASE_STYLE = {
+                run: {
+                    label: 'วิ่ง',
+                    ring: ['stroke-emerald-500'],
+                    bar: ['bg-emerald-500', 'shadow-[0_0_12px_rgba(16,185,129,0.6)]'],
+                    badge: ['text-emerald-400', 'border-emerald-500/30', 'bg-emerald-500/10']
+                },
+                rest: {
+                    label: 'พัก',
+                    ring: ['stroke-sky-500'],
+                    bar: ['bg-sky-500', 'shadow-[0_0_12px_rgba(14,165,233,0.6)]'],
+                    badge: ['text-sky-400', 'border-sky-500/30', 'bg-sky-500/10']
+                }
+            };
+            const ALERT_STYLE = {
+                ring: ['stroke-amber-500'],
+                bar: ['bg-amber-500', 'shadow-[0_0_18px_rgba(245,158,11,0.9)]']
+            };
+            const IDLE_BADGE = ['text-zinc-300', 'border-zinc-700/50', 'bg-zinc-800/80'];
+
+            // --- Wake Lock State ---
+            let wakeLock = null;
+
+            /**
+             * Dynamically generate a tiny 1-second silent WAV file as a Blob URL.
+             * Used in a looping <audio> tag so mobile browsers keep the audio session alive.
+             */
+            function createSilentWavUrl() {
+                const sampleRate = 8000;
+                const numChannels = 1;
+                const bitsPerSample = 8;
+                const numSamples = sampleRate; // 1 second
+                const dataSize = numSamples * numChannels * (bitsPerSample / 8);
+                const buffer = new ArrayBuffer(44 + dataSize);
+                const view = new DataView(buffer);
+
+                function writeString(offset, str) {
+                    for (let i = 0; i < str.length; i++) {
+                        view.setUint8(offset + i, str.charCodeAt(i));
+                    }
+                }
+
+                // RIFF header
+                writeString(0, 'RIFF');
+                view.setUint32(4, 36 + dataSize, true);
+                writeString(8, 'WAVE');
+                // fmt chunk
+                writeString(12, 'fmt ');
+                view.setUint32(16, 16, true);
+                view.setUint16(20, 1, true); // PCM
+                view.setUint16(22, numChannels, true);
+                view.setUint32(24, sampleRate, true);
+                view.setUint32(28, sampleRate * numChannels * (bitsPerSample / 8), true);
+                view.setUint16(32, numChannels * (bitsPerSample / 8), true);
+                view.setUint16(34, bitsPerSample, true);
+                // data chunk
+                writeString(36, 'data');
+                view.setUint32(40, dataSize, true);
+
+                // Fill 8-bit PCM silence (128 is zero amplitude)
+                const bytes = new Uint8Array(buffer, 44);
+                bytes.fill(128);
+
+                const blob = new Blob([buffer], { type: 'audio/wav' });
+                return URL.createObjectURL(blob);
+            }
+
+            // Attach generated silent WAV to audio element
+            bgSilentAudio.src = createSilentWavUrl();
+            bgSilentAudio.volume = 0.01;
+
+            /**
+             * Update Media Session metadata and playback state for lock screen / notification controls.
+             */
+            function updateMediaSession() {
+                if (!('mediaSession' in navigator)) return;
+
+                const secLeft = Math.max(0, Math.ceil(remainingMs / 1000));
+                try {
+                    navigator.mediaSession.metadata = new MediaMetadata({
+                        title: `${PHASE_STYLE[phase].label}ครั้งที่ ${phase === 'run' ? completedRounds + 1 : completedRounds} • เหลือ ${secLeft} วินาที`,
+                        artist: `Workout Timer (วิ่ง ${durations.run} / พัก ${durations.rest} วิ)`,
+                        album: isRunning ? 'กำลังจับเวลา...' : 'หยุดชั่วคราว'
+                    });
+                    navigator.mediaSession.playbackState = isRunning ? 'playing' : 'paused';
+                } catch (e) {
+                    // Ignore browsers that don't fully support MediaMetadata
+                }
+            }
+
+            function setupMediaSessionHandlers() {
+                if (!('mediaSession' in navigator)) return;
+                try {
+                    navigator.mediaSession.setActionHandler('play', () => startTimer());
+                    navigator.mediaSession.setActionHandler('pause', () => pauseTimer());
+                    navigator.mediaSession.setActionHandler('stop', () => resetTimer());
+                } catch (e) {
+                    // Safely ignore unsupported action handlers
+                }
+            }
+
+            function updateBgModeUI(statusText) {
+                btnBgMode.setAttribute('aria-checked', String(bgModeEnabled));
+                if (bgModeEnabled) {
+                    btnBgMode.classList.add('bg-emerald-500');
+                    btnBgMode.classList.remove('bg-zinc-700');
+                    bgModeKnob.classList.add('translate-x-5');
+                    bgModeKnob.classList.remove('translate-x-0');
+                    bgModeDot.classList.add('bg-emerald-400', 'shadow-[0_0_8px_rgba(52,211,153,0.7)]');
+                    bgModeDot.classList.remove('bg-zinc-600', 'shadow-none');
+                    bgModeStatus.classList.add('text-emerald-400');
+                    bgModeStatus.classList.remove('text-zinc-500');
+                    bgModeStatus.textContent = statusText || (isRunning ? 'เปิดใช้งานอยู่ (เสียงพื้นหลังกำลังเล่น)' : 'พร้อมทำงาน (เล่นเสียงเงียบเลี้ยงเซสชัน)');
+                } else {
+                    btnBgMode.classList.remove('bg-emerald-500');
+                    btnBgMode.classList.add('bg-zinc-700');
+                    bgModeKnob.classList.remove('translate-x-5');
+                    bgModeKnob.classList.add('translate-x-0');
+                    bgModeDot.classList.remove('bg-emerald-400', 'shadow-[0_0_8px_rgba(52,211,153,0.7)]');
+                    bgModeDot.classList.add('bg-zinc-600', 'shadow-none');
+                    bgModeStatus.classList.remove('text-emerald-400');
+                    bgModeStatus.classList.add('text-zinc-500');
+                    bgModeStatus.textContent = 'ปิดอยู่ (ทำงานเฉพาะตอนเปิดหน้าเว็บ)';
+                }
+            }
+
+            function startBackgroundAudio() {
+                if (!bgModeEnabled) return;
+                bgSilentAudio.play().then(() => {
+                    updateBgModeUI('เปิดใช้งานอยู่ (เสียงพื้นหลังกำลังเล่น)');
+                }).catch(() => {
+                    updateBgModeUI('แตะปุ่ม "เริ่ม" เพื่อเปิดใช้งานเสียงพื้นหลัง');
+                });
+                updateMediaSession();
+            }
+
+            function stopBackgroundAudio() {
+                bgSilentAudio.pause();
+                updateMediaSession();
+                updateBgModeUI();
+            }
+
+            /**
+             * Initialize or resume Web Audio Context.
+             * Must be called inside a user gesture handler for mobile browser compatibility.
+             */
+            function ensureAudioContext() {
+                if (!audioCtx) {
+                    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                    if (AudioContextClass) {
+                        audioCtx = new AudioContextClass();
+                    }
+                }
+                if (audioCtx && audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+            }
+
+            /**
+             * Plays a crisp, unmistakable alert beep lasting EXACTLY 2.0 seconds, then stops cleanly.
+             * The last beep tells the phases apart: high = run, low = rest.
+             */
+            function playTwoSecondAlert(nextPhase) {
+                // Visual Flash Alert
+                triggerVisualAlert();
+
+                if (isMuted || volume <= 0) return;
+                ensureAudioContext();
+                if (!audioCtx) return;
+
+                const now = audioCtx.currentTime;
+                const duration = 2.0; // Exactly 2 seconds
+
+                // Master gain for this alert
+                const masterGain = audioCtx.createGain();
+                masterGain.connect(audioCtx.destination);
+                masterGain.gain.setValueAtTime(0.001, now);
+                masterGain.gain.linearRampToValueAtTime(volume * 0.45, now + 0.03);
+                masterGain.gain.setValueAtTime(volume * 0.45, now + duration - 0.05);
+                masterGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+                // Create a clean pulsing double-tone beep pattern across the 2 seconds
+                // Pulse 1: 0.00 - 0.40s | Pulse 2: 0.50 - 0.90s | Pulse 3: 1.00 - 1.40s | Pulse 4: 1.50 - 2.00s
+                const pulses = [
+                    { start: 0.00, end: 0.40, freq: 880 },  // A5
+                    { start: 0.50, end: 0.90, freq: 880 },  // A5
+                    { start: 1.00, end: 1.40, freq: 880 },  // A5
+                    { start: 1.50, end: 2.00, freq: nextPhase === 'rest' ? 587.33 : 1174.66 } // D5 = rest, D6 = run
+                ];
+
+                pulses.forEach(p => {
+                    const osc = audioCtx.createOscillator();
+                    const pulseGain = audioCtx.createGain();
+                    
+                    osc.type = 'triangle'; // Crisp, loud, not harsh
+                    osc.frequency.setValueAtTime(p.freq, now + p.start);
+
+                    pulseGain.gain.setValueAtTime(0.001, now + p.start);
+                    pulseGain.gain.linearRampToValueAtTime(1, now + p.start + 0.015);
+                    pulseGain.gain.setValueAtTime(1, now + p.end - 0.02);
+                    pulseGain.gain.exponentialRampToValueAtTime(0.001, now + p.end);
+
+                    osc.connect(pulseGain);
+                    pulseGain.connect(masterGain);
+
+                    osc.start(now + p.start);
+                    osc.stop(now + p.end + 0.02);
+                });
+            }
+
+            /**
+             * Visual screen & UI flash synchronized with the 2-second alert.
+             */
+            function triggerVisualAlert() {
+                // Restart CSS animation
+                appBody.classList.remove('is-alerting');
+                void appBody.offsetWidth; // trigger reflow
+                appBody.classList.add('is-alerting');
+
+                // Highlight ring and progress bar in amber, then return to the phase colour
+                isAlerting = true;
+                paintPhase();
+
+                if (alertTimeoutId) clearTimeout(alertTimeoutId);
+                alertTimeoutId = setTimeout(() => {
+                    isAlerting = false;
+                    paintPhase();
+                    appBody.classList.remove('is-alerting');
+                }, 2000);
+            }
+
+            /**
+             * Colour the ring, bar and badge for the current phase, and set the badge text.
+             */
+            function paintPhase() {
+                const style = PHASE_STYLE[phase];
+                const all = [PHASE_STYLE.run, PHASE_STYLE.rest, ALERT_STYLE];
+                const active = isAlerting ? ALERT_STYLE : style;
+
+                all.forEach(s => {
+                    progressRing.classList.remove(...s.ring);
+                    linearProgress.classList.remove(...s.bar);
+                });
+                progressRing.classList.add(...active.ring);
+                linearProgress.classList.add(...active.bar);
+                timeDisplay.classList.toggle('text-amber-400', isAlerting);
+
+                statusBadge.classList.remove(...IDLE_BADGE, ...PHASE_STYLE.run.badge, ...PHASE_STYLE.rest.badge);
+                statusBadge.classList.add(...(isRunning ? style.badge : IDLE_BADGE));
+                const untouched = phase === 'run' && remainingMs === phaseTotalMs;
+                if (isRunning) statusBadge.textContent = style.label;
+                else statusBadge.textContent = untouched ? 'พร้อมเริ่ม' : `หยุดชั่วคราว (${style.label})`;
+            }
+
+            function beginPhase(nextPhase) {
+                phase = nextPhase;
+                phaseTotalMs = durations[nextPhase] * 1000;
+                remainingMs = phaseTotalMs;
+            }
+
+            /**
+             * Request Screen Wake Lock to prevent screen from sleeping during workout.
+             */
+            async function requestWakeLock() {
+                if ('wakeLock' in navigator) {
+                    try {
+                        wakeLock = await navigator.wakeLock.request('screen');
+                        updateWakeLockUI(true);
+                        wakeLock.addEventListener('release', () => {
+                            updateWakeLockUI(false);
+                        });
+                    } catch (err) {
+                        updateWakeLockUI(false);
+                    }
+                } else {
+                    wakeLockBadge.classList.add('hidden');
+                }
+            }
+
+            function releaseWakeLock() {
+                if (wakeLock !== null) {
+                    wakeLock.release().catch(() => {});
+                    wakeLock = null;
+                }
+                updateWakeLockUI(false);
+            }
+
+            function updateWakeLockUI(active) {
+                if (!('wakeLock' in navigator)) return;
+                wakeLockBadge.classList.remove('hidden');
+                if (active) {
+                    wakeLockDot.classList.remove('bg-zinc-600');
+                    wakeLockDot.classList.add('bg-emerald-400', 'shadow-[0_0_8px_#34d399]');
+                    wakeLockText.textContent = 'ป้องกันหน้าจอดับ: เปิดอยู่';
+                    wakeLockText.classList.add('text-emerald-400');
+                    wakeLockText.classList.remove('text-zinc-400');
+                } else {
+                    wakeLockDot.classList.add('bg-zinc-600');
+                    wakeLockDot.classList.remove('bg-emerald-400', 'shadow-[0_0_8px_#34d399]');
+                    wakeLockText.textContent = 'หน้าจอปกติ';
+                    wakeLockText.classList.remove('text-emerald-400');
+                    wakeLockText.classList.add('text-zinc-400');
+                }
+            }
+
+            // Re-acquire wake lock when returning to tab while timer is running
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible' && isRunning) {
+                    requestWakeLock();
+                    advanceTimer();
+                    renderUI();
+                }
+            });
+
+            /**
+             * Update visual timer display & progress bars.
+             */
+            function renderUI() {
+                const displaySec = Math.max(0, Math.ceil(remainingMs / 1000));
+                timeDisplay.textContent = displaySec;
+
+                const fraction = Math.max(0, Math.min(1, remainingMs / phaseTotalMs));
+                const dashOffset = ringCircumference * (1 - fraction);
+                progressRing.style.strokeDashoffset = dashOffset;
+                linearProgress.style.width = `${fraction * 100}%`;
+
+                roundCounterEl.textContent = completedRounds;
+
+                // Update Media Session notification once per second change
+                if (isRunning && displaySec !== lastMediaUpdateSec) {
+                    lastMediaUpdateSec = displaySec;
+                    updateMediaSession();
+                }
+            }
+
+            /**
+             * Accurate wall-clock based timer progression (never drifts when throttled in background).
+             */
+            function advanceTimer() {
+                if (!isRunning) return;
+
+                const now = Date.now();
+                if (lastWallTime === null) {
+                    lastWallTime = now;
+                    return;
+                }
+
+                const delta = now - lastWallTime;
+                lastWallTime = now;
+                remainingMs -= delta;
+
+                // Loop, because a throttled background tab may have slept through several phases
+                let phaseChanged = false;
+                while (remainingMs <= 0) {
+                    const overshootMs = -remainingMs;
+                    if (phase === 'run') completedRounds++;
+                    beginPhase(phase === 'run' && durations.rest > 0 ? 'rest' : 'run');
+                    remainingMs -= overshootMs; // keep precision across phases
+                    phaseChanged = true;
+                }
+                if (phaseChanged) {
+                    playTwoSecondAlert(phase);
+                    updateMediaSession();
+                }
+            }
+
+            /**
+             * Smooth animation loop for foreground UI updates.
+             */
+            function tick() {
+                if (!isRunning) return;
+                advanceTimer();
+                renderUI();
+                rafId = requestAnimationFrame(tick);
+            }
+
+            function startTimer() {
+                ensureAudioContext();
+                if (isRunning) return;
+                isRunning = true;
+                lastWallTime = Date.now();
+                lastMediaUpdateSec = -1;
+
+                // Update Button UI
+                iconPlay.classList.add('hidden');
+                iconPause.classList.remove('hidden');
+                textStartPause.textContent = 'หยุดชั่วคราว';
+                btnStartPause.classList.remove('bg-emerald-500', 'hover:bg-emerald-400', 'text-zinc-950');
+                btnStartPause.classList.add('bg-amber-500', 'hover:bg-amber-400', 'text-zinc-950');
+
+                paintPhase();
+
+                setupMediaSessionHandlers();
+                startBackgroundAudio();
+                requestWakeLock();
+
+                // Background heartbeat interval (runs even when requestAnimationFrame is paused on hidden tabs)
+                if (bgCheckIntervalId) clearInterval(bgCheckIntervalId);
+                bgCheckIntervalId = setInterval(() => {
+                    if (!isRunning) return;
+                    advanceTimer();
+                    renderUI();
+                }, 250);
+
+                rafId = requestAnimationFrame(tick);
+            }
+
+            function pauseTimer() {
+                isRunning = false;
+                if (rafId) {
+                    cancelAnimationFrame(rafId);
+                    rafId = null;
+                }
+                if (bgCheckIntervalId) {
+                    clearInterval(bgCheckIntervalId);
+                    bgCheckIntervalId = null;
+                }
+                lastWallTime = null;
+
+                // Update Button UI
+                iconPlay.classList.remove('hidden');
+                iconPause.classList.add('hidden');
+                textStartPause.textContent = 'ทำต่อ';
+                btnStartPause.classList.add('bg-emerald-500', 'hover:bg-emerald-400', 'text-zinc-950');
+                btnStartPause.classList.remove('bg-amber-500', 'hover:bg-amber-400', 'text-zinc-950');
+
+                paintPhase();
+
+                stopBackgroundAudio();
+                releaseWakeLock();
+            }
+
+            // Resets the time only; the run count has its own button
+            function resetTimer() {
+                pauseTimer();
+                beginPhase('run');
+                lastMediaUpdateSec = -1;
+                textStartPause.textContent = 'เริ่ม';
+                paintPhase();
+                updateMediaSession();
+                renderUI();
+            }
+
+            /**
+             * Set the length of 'run' or 'rest'. While running, it applies from the next such phase.
+             */
+            function setDuration(kind, seconds) {
+                let value = parseInt(seconds, 10);
+                if (Number.isNaN(value)) value = durations[kind];
+                value = Math.min(3600, value);
+                if (kind === 'rest' && value <= 0) value = 0;
+                else value = Math.max(5, value);
+
+                durations[kind] = value;
+                (kind === 'run' ? inputRun : inputRest).value = value;
+                if (!isRunning && phase === kind) {
+                    beginPhase(value > 0 ? kind : 'run');
+                    paintPhase();
+                }
+                renderUI();
+            }
+
+            // --- Event Listeners ---
+            btnStartPause.addEventListener('click', () => {
+                if (isRunning) pauseTimer();
+                else startTimer();
+            });
+
+            btnReset.addEventListener('click', resetTimer);
+
+            // Resets the run count only; the timer keeps going
+            btnResetCount.addEventListener('click', () => {
+                completedRounds = 0;
+                updateMediaSession();
+                renderUI();
+            });
+
+            btnRunMinus.addEventListener('click', () => setDuration('run', durations.run - 5));
+            btnRunPlus.addEventListener('click', () => setDuration('run', durations.run + 5));
+            inputRun.addEventListener('change', (e) => setDuration('run', e.target.value));
+            btnRestMinus.addEventListener('click', () => setDuration('rest', durations.rest - 5));
+            btnRestPlus.addEventListener('click', () => setDuration('rest', durations.rest + 5));
+            inputRest.addEventListener('change', (e) => setDuration('rest', e.target.value));
+
+            btnMute.addEventListener('click', () => {
+                isMuted = !isMuted;
+                iconVolOn.classList.toggle('hidden', isMuted);
+                iconVolOff.classList.toggle('hidden', !isMuted);
+            });
+
+            volumeSlider.addEventListener('input', (e) => {
+                const val = parseInt(e.target.value, 10);
+                volume = val / 100;
+                volumeLabel.textContent = `${val}%`;
+                if (val === 0 && !isMuted) {
+                    isMuted = true;
+                    iconVolOn.classList.add('hidden');
+                    iconVolOff.classList.remove('hidden');
+                } else if (val > 0 && isMuted) {
+                    isMuted = false;
+                    iconVolOn.classList.remove('hidden');
+                    iconVolOff.classList.add('hidden');
+                }
+            });
+
+            btnTestSound.addEventListener('click', () => {
+                ensureAudioContext();
+                playTwoSecondAlert('run');
+            });
+
+            btnBgMode.addEventListener('click', () => {
+                bgModeEnabled = !bgModeEnabled;
+                if (isRunning) {
+                    if (bgModeEnabled) startBackgroundAudio();
+                    else stopBackgroundAudio();
+                } else {
+                    updateBgModeUI();
+                }
+            });
+
+            // Initialize UI
+            setupMediaSessionHandlers();
+            updateBgModeUI();
+            renderUI();
+        })();
+    </script>
+</body>
+</html>
